@@ -1,0 +1,351 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Enum for user roles
+enum UserRole {
+  ADMIN
+  BOLSISTA
+  VISITANTE
+}
+
+// Enum for project status
+enum ProjectStatus {
+  PLANEJAMENTO
+  EM_ANDAMENTO
+  FINALIZADO
+  CANCELADO
+}
+
+// Enum for attendance status
+enum AttendanceStatus {
+  PRESENTE
+  AUSENTE
+  FALTA_JUSTIFICADA
+}
+
+// Enum for booking status
+enum BookingStatus {
+  PENDENTE
+  APROVADO
+  REJEITADO
+  CANCELADO
+}
+
+// Enum for material types
+enum MaterialType {
+  PERMANENTE
+  CONSUMO
+}
+
+// User model for authentication and management
+model User {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  cpf       String   @unique
+  password  String
+  role      UserRole @default(VISITANTE)
+  phone     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  studentProfile Student?
+  projectsLed    Project[] @relation("ProjectLeader")
+  attendances    Attendance[]
+  bookings       Booking[]
+  budgetItems    BudgetItem[]
+
+  @@map("users")
+}
+
+// Student/Scholar specific information
+model Student {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  matricula     String   @unique
+  curso         String
+  dailyHours    Int      // Daily hours to be completed
+  isActive      Boolean  @default(true)
+  startDate     DateTime @default(now())
+  endDate       DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projects     ProjectStudent[]
+  attendances  Attendance[]
+  timeTracking QRCodeTimeTracking[]
+
+  @@map("students")
+}
+
+// Project management
+model Project {
+  id          String        @id @default(cuid())
+  name        String
+  description String?
+  area        String        // Thematic area
+  status      ProjectStatus @default(PLANEJAMENTO)
+  progress    Float         @default(0) // Percentage completed (0-100)
+  startDate   DateTime
+  endDate     DateTime
+  duration    Int           // Duration in months
+  numScholarships Int       // Number of scholarships
+  pdfUrl      String?       // PDF file URL
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  leaderId    String
+
+  // Relations
+  leader      User              @relation("ProjectLeader", fields: [leaderId], references: [id])
+  students    ProjectStudent[]
+  budgetItems BudgetItem[]
+  materials   ProjectMaterial[]
+  reports     ProjectReport[]
+
+  @@map("projects")
+}
+
+// Many-to-many relation between projects and students
+model ProjectStudent {
+  id        String   @id @default(cuid())
+  projectId String
+  studentId String
+  joinedAt  DateTime @default(now())
+  leftAt    DateTime?
+
+  // Relations
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, studentId])
+  @@map("project_students")
+}
+
+// Budget and procurement management
+model BudgetItem {
+  id          String   @id @default(cuid())
+  description String
+  projectId   String?
+  quantity    Int      @default(1)
+  estimatedCost Float?
+  actualCost  Float?
+  supplier    String?
+  receiptUrl  String?  // Receipt/invoice PDF URL
+  isApproved  Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdById String
+
+  // Relations
+  project     Project?      @relation(fields: [projectId], references: [id])
+  createdBy   User          @relation(fields: [createdById], references: [id])
+  comparisons BudgetComparison[]
+
+  @@map("budget_items")
+}
+
+// For comparing budgets from different suppliers
+model BudgetComparison {
+  id           String  @id @default(cuid())
+  budgetItemId String
+  supplier     String
+  price        Float
+  notes        String?
+  isSelected   Boolean @default(false)
+  createdAt    DateTime @default(now())
+
+  // Relations
+  budgetItem BudgetItem @relation(fields: [budgetItemId], references: [id], onDelete: Cascade)
+
+  @@map("budget_comparisons")
+}
+
+// Equipment and room management
+model Equipment {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  isAvailable Boolean  @default(true)
+  location    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  bookings Booking[]
+
+  @@map("equipment")
+}
+
+// Room management
+model Room {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  capacity    Int?
+  isAvailable Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  bookings Booking[]
+
+  @@map("rooms")
+}
+
+// Booking system for equipment and rooms
+model Booking {
+  id          String        @id @default(cuid())
+  title       String
+  description String?
+  startTime   DateTime
+  endTime     DateTime
+  status      BookingStatus @default(PENDENTE)
+  equipmentId String?
+  roomId      String?
+  userId      String
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  // Relations
+  equipment Equipment? @relation(fields: [equipmentId], references: [id])
+  room      Room?      @relation(fields: [roomId], references: [id])
+  user      User       @relation(fields: [userId], references: [id])
+
+  @@map("bookings")
+}
+
+// Material inventory management
+model Material {
+  id          String       @id @default(cuid())
+  name        String
+  description String?
+  type        MaterialType
+  unit        String       // Unit of measurement (kg, m, pieces, etc.)
+  currentStock Float       @default(0)
+  minStock    Float        @default(0) // Minimum stock alert level
+  maxStock    Float?
+  unitPrice   Float?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  // Relations
+  movements       MaterialMovement[]
+  projectMaterials ProjectMaterial[]
+
+  @@map("materials")
+}
+
+// Material stock movements (in/out)
+model MaterialMovement {
+  id          String   @id @default(cuid())
+  materialId  String
+  type        String   // "IN" or "OUT"
+  quantity    Float
+  reason      String   // Reason for movement
+  reference   String?  // Reference document/order
+  userId      String?  // Who made the movement
+  createdAt   DateTime @default(now())
+
+  // Relations
+  material Material @relation(fields: [materialId], references: [id])
+
+  @@map("material_movements")
+}
+
+// Materials used in projects
+model ProjectMaterial {
+  id          String   @id @default(cuid())
+  projectId   String
+  materialId  String
+  quantity    Float
+  dateUsed    DateTime @default(now())
+  notes       String?
+
+  // Relations
+  project  Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  material Material @relation(fields: [materialId], references: [id])
+
+  @@map("project_materials")
+}
+
+// QR Code generation for attendance
+model QRCode {
+  id         String   @id @default(cuid())
+  code       String   @unique
+  expiresAt  DateTime
+  isUsed     Boolean  @default(false)
+  generatedBy String  // Admin who generated the code
+  createdAt  DateTime @default(now())
+
+  // Relations
+  timeTracking QRCodeTimeTracking[]
+
+  @@map("qr_codes")
+}
+
+// Time tracking with QR codes
+model QRCodeTimeTracking {
+  id        String    @id @default(cuid())
+  studentId String
+  qrCodeId  String
+  type      String    // "CHECK_IN" or "CHECK_OUT"
+  timestamp DateTime  @default(now())
+  location  String?   // Location where scan happened
+
+  // Relations
+  student Student @relation(fields: [studentId], references: [id])
+  qrCode  QRCode  @relation(fields: [qrCodeId], references: [id])
+
+  @@map("qr_code_time_tracking")
+}
+
+// Daily attendance records
+model Attendance {
+  id         String           @id @default(cuid())
+  studentId  String
+  userId     String
+  date       DateTime         @db.Date
+  status     AttendanceStatus @default(PRESENTE)
+  checkIn    DateTime?
+  checkOut   DateTime?
+  totalHours Float?           // Calculated total hours
+  notes      String?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  // Relations
+  student Student @relation(fields: [studentId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@unique([studentId, date])
+  @@map("attendances")
+}
+
+// Project reports
+model ProjectReport {
+  id          String   @id @default(cuid())
+  projectId   String
+  title       String
+  content     String
+  reportType  String   // "MONTHLY", "FINAL", "PROGRESS", etc.
+  pdfUrl      String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("project_reports")
+}
